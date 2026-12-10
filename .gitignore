@@ -35,3 +35,6 @@ frontend/coverage/
 .DS_Store
 Thumbs.db
 *.log
+*.rar
+*.zip
+*.tsbuildinfo
