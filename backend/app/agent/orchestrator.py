@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
 
-from google.adk.agents import LlmAgent
 from google.adk.sessions import InMemorySessionService
 
+from app.agent.adk_roles import build_adk_agents, build_final_payload, collect_facts
 from app.agent.critic import evaluate_step
 from app.agent.executor import select_tool_call
 from app.agent.planner import create_plan, replan_remaining
@@ -16,65 +15,31 @@ from app.agent.state import PlanStep, RunState
 from app.agent.synthesizer import synthesize_and_act
 from app.security.guardrails import GuardrailViolation
 from app.services.llm import LLMProtocol
-from app.tools.base import ToolContext, ToolRegistry
+from app.tools.base import ToolContext, ToolEnvelope, ToolRegistry
 
 logger = logging.getLogger(__name__)
 
 
-def build_adk_agents(
-    model: str = "gemini-2.5-flash", critic_model: str = "gemini-2.5-flash-lite"
-) -> dict[str, LlmAgent]:
-    """Instantiate Google ADK LlmAgent definitions for ORION's four roles."""
-    return {
-        "planner": LlmAgent(name="orion_planner", model=model, instruction="Plan."),
-        "executor": LlmAgent(name="orion_executor", model=model, instruction="Act."),
-        "critic": LlmAgent(
-            name="orion_critic", model=critic_model, instruction="Check."
-        ),
-        "synthesizer": LlmAgent(
-            name="orion_synthesizer", model=model, instruction="Report."
-        ),
-    }
-
-
-def _collect_facts(data: dict[str, Any] | None, state: RunState) -> None:
-    """Store source-backed facts or search snippets into RunState."""
-    if not data:
-        return
-    if isinstance(data.get("facts"), list):
-        state.facts.extend(data["facts"])
-    elif isinstance(data.get("results"), list):
-        for item in data["results"][:3]:
-            if item.get("url"):
-                state.facts.append(
-                    {
-                        "claim": item.get("title", "Source"),
-                        "value": item.get("snippet", "")[:200],
-                        "source_url": item["url"],
-                    }
-                )
-
-
-def _build_final_payload(state: RunState) -> dict[str, Any]:
-    """Assemble final SSE summary payload from completed RunState."""
-    return {
-        "status": "completed",
-        "steps": [s.model_dump() for s in state.steps],
-        "report_markdown": state.report_markdown,
-        "action_plan": state.action_plan,
-        "artifacts": state.artifacts,
-        "gaps": state.gaps,
-        "metrics": {
-            "steps_total": len(state.steps),
-            "steps_done": sum(1 for s in state.steps if s.status == "done"),
-            "tool_calls": state.guardrails.tool_calls,
-            "gemini_calls": state.guardrails.gemini_calls,
-            "replans": state.guardrails.replans,
-            "tokens_total": state.tokens_total,
-            "cache_hits": state.cache_hits,
-            "latency_ms": round(state.guardrails.elapsed_seconds() * 1000, 1),
+def _emit_observation(
+    step: PlanStep, tool: str, env: ToolEnvelope, state: RunState
+) -> None:
+    """Record tool observation on RunState and emit SSE telemetry."""
+    state.tokens_total += env.meta.tokens
+    state.cache_hits += int(env.meta.cached)
+    state.observations.append(
+        {"step_id": step.id, "tool": tool, "ok": env.ok, "data": env.data}
+    )
+    state.emit(
+        "observation",
+        {
+            "step_id": step.id,
+            "tool": tool,
+            "ok": env.ok,
+            "data": env.data,
+            "error": env.error.model_dump() if env.error else None,
+            "meta": env.meta.model_dump(),
         },
-    }
+    )
 
 
 class OrionOrchestrator:
@@ -114,22 +79,7 @@ class OrionOrchestrator:
             {"step_id": step.id, "tool": call_req.name, "args": call_req.args},
         )
         env = await self._registry.execute(call_req.name, call_req.args, tool_ctx)
-        state.tokens_total += env.meta.tokens
-        state.cache_hits += int(env.meta.cached)
-        state.observations.append(
-            {"step_id": step.id, "tool": call_req.name, "ok": env.ok, "data": env.data}
-        )
-        state.emit(
-            "observation",
-            {
-                "step_id": step.id,
-                "tool": call_req.name,
-                "ok": env.ok,
-                "data": env.data,
-                "error": env.error.model_dump() if env.error else None,
-                "meta": env.meta.model_dump(),
-            },
-        )
+        _emit_observation(step, call_req.name, env, state)
         verdict, crit_tok = await evaluate_step(
             step=step,
             envelope=env,
@@ -139,7 +89,7 @@ class OrionOrchestrator:
         )
         state.tokens_total += crit_tok
         if verdict.passed:
-            _collect_facts(env.data, state)
+            collect_facts(env.data, state)
             return True, ""
         return False, f"{verdict.reason} Hint: {verdict.retry_hint}".strip()
 
@@ -160,18 +110,17 @@ class OrionOrchestrator:
                     return True
                 prior_error, action = reason, "retry_with_reformulation"
             except GuardrailViolation as exc:
-                if exc.code == "DUPLICATE_TOOL_CALL" and attempt < max_retries:
-                    prior_error, reason, action = (
-                        exc.message,
-                        exc.message,
-                        "switch_strategy",
-                    )
-                else:
+                if exc.code != "DUPLICATE_TOOL_CALL" or attempt >= max_retries:
                     state.gaps.append(
                         f"Step {step.id} stopped ({exc.code}): {exc.message}"
                     )
                     step.status = "failed"
                     return False
+                prior_error, reason, action = (
+                    exc.message,
+                    exc.message,
+                    "switch_strategy",
+                )
             if attempt < max_retries:
                 state.emit(
                     "repair",
@@ -286,7 +235,7 @@ class OrionOrchestrator:
                 model=self._model,
             )
             state.status = "completed"
-            state.emit("final", _build_final_payload(state))
+            state.emit("final", build_final_payload(state))
         except Exception as exc:  # noqa: BLE001
             logger.exception("ORION run %s failed", state.run_id)
             state.status = "failed"
