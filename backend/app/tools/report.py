@@ -25,9 +25,7 @@ class WriteReportInput(BaseModel):
     sections: list[ReportSection] = Field(..., min_length=1, max_length=10)
 
 
-def render_cited_markdown(
-    title: str, sections: list[ReportSection]
-) -> dict[str, Any]:
+def render_cited_markdown(title: str, sections: list[ReportSection]) -> dict[str, Any]:
     """Render HTML-escaped Markdown and enforce citations or [unverified] tags."""
     safe_title = html.escape(title.strip())
     lines: list[str] = [f"# {safe_title}", ""]
@@ -37,9 +35,7 @@ def render_cited_markdown(
     for section in sections:
         safe_heading = html.escape(section.heading.strip())
         safe_body = html.escape(section.body.strip())
-        clean_cites = [
-            html.escape(c.strip()) for c in section.citations if c.strip()
-        ]
+        clean_cites = [html.escape(c.strip()) for c in section.citations if c.strip()]
         lines.append(f"## {safe_heading}")
         lines.append("")
         if clean_cites:

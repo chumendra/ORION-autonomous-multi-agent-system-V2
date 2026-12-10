@@ -99,8 +99,7 @@ async def test_happy_path_end_to_end(
                         {
                             "heading": "Pricing Comparison",
                             "body": (
-                                "Firebase Spark has 50k reads; "
-                                "Supabase has 500MB."
+                                "Firebase Spark has 50k reads; Supabase has 500MB."
                             ),
                             "citations": ["https://firebase.google.com/pricing"],
                         }

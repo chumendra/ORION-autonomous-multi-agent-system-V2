@@ -39,9 +39,7 @@ def _normalize_results(
     return cleaned
 
 
-async def _http_fallback_search(
-    query: str, max_results: int
-) -> list[dict[str, str]]:
+async def _http_fallback_search(query: str, max_results: int) -> list[dict[str, str]]:
     """Query public JSON search API as fallback when grounding returns empty."""
     params = {
         "action": "query",

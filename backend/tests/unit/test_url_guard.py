@@ -37,9 +37,7 @@ def test_url_guard_allows_public_https() -> None:
         ("https://empty.example/hook", ["not-an-ip"]),
     ],
 )
-def test_url_guard_blocks_ssrf_vectors(
-    bad_url: str, resolved_ips: list[str]
-) -> None:
+def test_url_guard_blocks_ssrf_vectors(bad_url: str, resolved_ips: list[str]) -> None:
     """Non-HTTPS schemes, private/metadata IPs, and rebinding hosts are blocked."""
     with pytest.raises(SSRFError):
         validate_https_url(bad_url, resolver=lambda _h: resolved_ips)

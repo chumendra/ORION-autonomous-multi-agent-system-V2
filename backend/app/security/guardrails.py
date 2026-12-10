@@ -87,9 +87,7 @@ class RunGuardrails:
             )
         self.gemini_calls += 1
 
-    def check_and_record_tool_call(
-        self, tool_name: str, args: dict[str, Any]
-    ) -> None:
+    def check_and_record_tool_call(self, tool_name: str, args: dict[str, Any]) -> None:
         """Enforce allowlist, wall-clock, tool budget, and duplicate detector."""
         self.check_wall_clock()
         if tool_name not in ALLOWED_TOOLS:
