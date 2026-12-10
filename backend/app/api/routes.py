@@ -140,6 +140,7 @@ async def stream_run_events(request: Request, run_id: str) -> StreamingResponse:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
 
     async def event_generator() -> AsyncIterator[str]:
+        """Yield historical and live SSE events until terminal state."""
         sent = 0
         while sent < len(state.events):
             yield _format_sse(state.events[sent].type, state.events[sent].model_dump())

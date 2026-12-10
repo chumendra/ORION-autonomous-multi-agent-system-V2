@@ -95,7 +95,7 @@ async def _handle_web_search(
             results = _normalize_results(
                 grounded.get("results", []), params.max_results
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Grounding search failed, using HTTP fallback: %s", exc)
 
     if not results:

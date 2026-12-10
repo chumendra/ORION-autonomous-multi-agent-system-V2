@@ -13,7 +13,7 @@ from app.agent.plan_runner import execute_plan_waves
 from app.agent.planner import create_plan
 from app.agent.state import PlanStep, RunState
 from app.agent.synthesizer import synthesize_and_act
-from app.security.guardrails import GuardrailViolation
+from app.security.guardrails import GuardrailViolationError
 from app.services.llm import LLMProtocol
 from app.tools.base import ToolContext, ToolEnvelope, ToolRegistry
 
@@ -92,7 +92,7 @@ class OrionOrchestrator:
                     step.status = "done"
                     return True
                 prior_error, action = reason, "retry_with_reformulation"
-            except GuardrailViolation as exc:
+            except GuardrailViolationError as exc:
                 if exc.code != "DUPLICATE_TOOL_CALL" or attempt >= max_retries:
                     state.gaps.append(
                         f"Step {step.id} stopped ({exc.code}): {exc.message}"
@@ -141,7 +141,7 @@ class OrionOrchestrator:
         )
         try:
             await self._run_pipeline(state, tool_ctx)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.exception("ORION run %s failed", state.run_id)
             state.status = "failed"
             state.emit("error", {"code": "RUN_FAILED", "message": str(exc)[:300]})

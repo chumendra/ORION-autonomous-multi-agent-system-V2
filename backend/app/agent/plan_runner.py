@@ -6,7 +6,7 @@ import asyncio
 
 from app.agent.planner import replan_remaining
 from app.agent.state import PlanStep, RunState
-from app.security.guardrails import GuardrailViolation
+from app.security.guardrails import GuardrailViolationError
 from app.services.llm import LLMProtocol
 from app.tools.base import ToolContext, ToolRegistry
 
@@ -74,5 +74,5 @@ async def execute_plan_waves(
                     failed_step=failed_step, done_ids=done_ids, failed_ids=failed_ids,
                     state=state, registry=registry, llm=llm, model=model,
                 )
-            except (GuardrailViolation, ValueError) as exc:
+            except (GuardrailViolationError, ValueError) as exc:
                 state.gaps.append(f"Re-plan skipped: {exc}")

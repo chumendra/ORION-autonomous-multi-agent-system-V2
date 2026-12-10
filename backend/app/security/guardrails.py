@@ -34,10 +34,11 @@ class BudgetLimits:
     max_gemini_calls: int = 20
 
 
-class GuardrailViolation(RuntimeError):
+class GuardrailViolationError(RuntimeError):
     """Raised when a tool call violates allowlist, budget, or loop rules."""
 
     def __init__(self, code: str, message: str) -> None:
+        """Initialize error with structured code and message."""
         super().__init__(message)
         self.code = code
         self.message = message
@@ -70,9 +71,9 @@ class RunGuardrails:
         return time.monotonic() - self.started_at
 
     def check_wall_clock(self) -> None:
-        """Raise GuardrailViolation if run exceeded max wall-clock time."""
+        """Raise GuardrailViolationError if run exceeded max wall-clock time."""
         if self.elapsed_seconds() > self.limits.max_wall_clock_seconds:
-            raise GuardrailViolation(
+            raise GuardrailViolationError(
                 "WALL_CLOCK_EXCEEDED",
                 f"Run exceeded {self.limits.max_wall_clock_seconds:.0f}s budget.",
             )
@@ -81,7 +82,7 @@ class RunGuardrails:
         """Increment and enforce the Gemini LLM call budget."""
         self.check_wall_clock()
         if self.gemini_calls >= self.limits.max_gemini_calls:
-            raise GuardrailViolation(
+            raise GuardrailViolationError(
                 "GEMINI_BUDGET_EXCEEDED",
                 f"Max Gemini calls ({self.limits.max_gemini_calls}) reached.",
             )
@@ -91,19 +92,19 @@ class RunGuardrails:
         """Enforce allowlist, wall-clock, tool budget, and duplicate detector."""
         self.check_wall_clock()
         if tool_name not in ALLOWED_TOOLS:
-            raise GuardrailViolation(
+            raise GuardrailViolationError(
                 "TOOL_NOT_ALLOWED",
                 f"Tool '{tool_name}' is not in the allowlist.",
             )
         if self.tool_calls >= self.limits.max_tool_calls:
-            raise GuardrailViolation(
+            raise GuardrailViolationError(
                 "TOOL_BUDGET_EXCEEDED",
                 f"Max tool calls ({self.limits.max_tool_calls}) reached.",
             )
         call_hash = hash_tool_call(tool_name, args)
         prior = self.seen_call_counts.get(call_hash, 0)
         if prior >= 1:
-            raise GuardrailViolation(
+            raise GuardrailViolationError(
                 "DUPLICATE_TOOL_CALL",
                 f"Duplicate call to '{tool_name}' blocked; switch strategy.",
             )
@@ -113,7 +114,7 @@ class RunGuardrails:
     def record_replan(self) -> None:
         """Increment and enforce max re-plans per run."""
         if self.replans >= self.limits.max_replans:
-            raise GuardrailViolation(
+            raise GuardrailViolationError(
                 "REPLAN_BUDGET_EXCEEDED",
                 f"Max re-plans ({self.limits.max_replans}) already used.",
             )

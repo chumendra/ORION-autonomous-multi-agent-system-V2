@@ -137,6 +137,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def security_headers_middleware(request: Request, call_next: Any) -> Response:
+        """Attach baseline security headers to all outgoing responses."""
         return _add_security_headers(request, await call_next(request))
 
     _register_exception_handlers(app)
@@ -144,6 +145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/health", response_model=HealthResponse, summary="Health check")
     async def health() -> HealthResponse:
+        """Return API health status and active Gemini model."""
         return HealthResponse(status="ok", service="orion-api", model=cfg.orion_model)
 
     return app

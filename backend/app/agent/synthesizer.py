@@ -126,7 +126,7 @@ async def _prepare_draft(
     try:
         draft, tokens = await _draft_report(state, llm, model)
         state.tokens_total += tokens
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         state.gaps.append(f"Synthesis degraded: {exc}")
         draft = _fallback_draft(state)
 

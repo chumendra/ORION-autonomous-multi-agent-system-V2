@@ -136,7 +136,7 @@ class ToolRegistry:
         except TimeoutError:
             msg = f"Tool '{spec.name}' timed out after {spec.timeout_seconds}s."
             return _error_env("TOOL_TIMEOUT", msg, start)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Tool '%s' failed: %s", spec.name, exc)
             return _error_env("TOOL_ERROR", str(exc), start)
 

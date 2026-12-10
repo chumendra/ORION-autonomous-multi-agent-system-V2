@@ -40,15 +40,23 @@ class LLMProtocol(Protocol):
         self, *, system_prompt: str, user_prompt: str,
         schema: type[BaseModel] | None = None,
         model: str | None = None, temperature: float = 0.1,
-    ) -> LLMResponse: ...
+    ) -> LLMResponse:
+        """Generate structured JSON adhering to an optional schema."""
+        ...
+
     async def generate_with_tools(
         self, *, system_prompt: str, user_prompt: str,
         tool_declarations: list[dict[str, Any]],
         model: str | None = None, temperature: float = 0.1,
-    ) -> LLMResponse: ...
+    ) -> LLMResponse:
+        """Select a tool call via function calling."""
+        ...
+
     async def search_grounding(
         self, *, query: str, max_results: int = 5
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Run Google Search grounding and return results."""
+        ...
 
 
 def _extract_tokens(raw_response: Any) -> tuple[int, int, int]:
@@ -112,7 +120,7 @@ class GeminiClient:
                 return await self._client.aio.models.generate_content(
                     model=model, contents=contents, config=cfg
                 )
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 last_exc = exc
                 logger.warning("Gemini attempt %d failed: %s", attempt + 1, type(exc))
                 if attempt < self._max_retries:
