@@ -45,17 +45,14 @@ async def select_tool_call(
     base_user = _build_user_prompt(step, goal, recent_observations)
     tokens = 0
     declarations = registry.declarations()
-
     for attempt in range(2):
         guardrails.record_gemini_call()
-        user_prompt = (
-            base_user
-            if attempt == 0
-            else f"{base_user}\nRepair: Return a single function call."
+        usr = (
+            base_user if attempt == 0 else f"{base_user}\nRepair: Return one tool call."
         )
         resp = await llm.generate_with_tools(
             system_prompt=sys_prompt,
-            user_prompt=user_prompt,
+            user_prompt=usr,
             tool_declarations=declarations,
             model=model,
             temperature=0.1,

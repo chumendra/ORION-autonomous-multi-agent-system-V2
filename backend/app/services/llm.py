@@ -87,13 +87,8 @@ def _extract_grounding(raw_response: Any, max_results: int) -> list[dict[str, st
         url = str(getattr(web, "uri", "") or "") if web else ""
         title = str(getattr(web, "title", "") or url) if web else ""
         if url:
-            out.append(
-                {
-                    "title": title[:160],
-                    "url": url,
-                    "snippet": summary[:400] or title[:200],
-                }
-            )
+            snip = summary[:400] or title[:200]
+            out.append({"title": title[:160], "url": url, "snippet": snip})
     return out
 
 
@@ -101,14 +96,11 @@ class GeminiClient:
     """Async Gemini API client with retry/backoff and token telemetry."""
 
     def __init__(
-        self,
-        gemini_api_key: str,
-        default_model: str = "gemini-2.5-flash",
-        max_retries: int = 2,
+        self, gemini_api_key: str,
+        default_model: str = "gemini-2.5-flash", max_retries: int = 2,
     ) -> None:
         self._client = genai.Client(api_key=gemini_api_key)
-        self._default_model = default_model
-        self._max_retries = max_retries
+        self._default_model, self._max_retries = default_model, max_retries
 
     async def _call(
         self, model: str, contents: str, cfg: types.GenerateContentConfig
@@ -129,13 +121,9 @@ class GeminiClient:
         raise last_exc
 
     async def generate_json(
-        self,
-        *,
-        system_prompt: str,
-        user_prompt: str,
+        self, *, system_prompt: str, user_prompt: str,
         schema: type[BaseModel] | None = None,
-        model: str | None = None,
-        temperature: float = 0.1,
+        model: str | None = None, temperature: float = 0.1,
     ) -> LLMResponse:
         """Call Gemini in JSON mode with low temperature."""
         target = model or self._default_model
@@ -157,8 +145,8 @@ class GeminiClient:
 
     async def generate_with_tools(
         self, *, system_prompt: str, user_prompt: str,
-        tool_declarations: list[dict[str, Any]], model: str | None = None,
-        temperature: float = 0.1,
+        tool_declarations: list[dict[str, Any]],
+        model: str | None = None, temperature: float = 0.1,
     ) -> LLMResponse:
         """Call Gemini with function declarations for deterministic tool selection."""
         target = model or self._default_model
@@ -175,10 +163,7 @@ class GeminiClient:
         return LLMResponse(
             text=getattr(raw, "text", "") or "",
             tool_calls=_extract_function_calls(raw),
-            tokens_in=t_in,
-            tokens_out=t_out,
-            total_tokens=total,
-            model=target,
+            tokens_in=t_in, tokens_out=t_out, total_tokens=total, model=target,
         )
 
     async def search_grounding(

@@ -60,21 +60,18 @@ async def _handle_extract_facts(
     assert isinstance(params, ExtractFactsInput)
     if ctx.llm is None:
         raise RuntimeError("LLM client is required for extract_facts.")
-
-    safe_input = (
+    safe_in = (
         params.text
         if "<<<UNTRUSTED_DATA" in params.text
         else wrap_untrusted_content(params.text, source="user_provided_text")
     )
-    user_prompt = f"Schema hint: {params.schema_hint}\n\n{safe_input}"
-    total_tokens = 0
-    last_error = ""
-
+    user_prompt = f"Schema hint: {params.schema_hint}\n\n{safe_in}"
+    total_tokens, last_error = 0, ""
     for attempt in range(2):
         prompt = (
             user_prompt
             if attempt == 0
-            else f"{user_prompt}\n\nRepair previous JSON error: {last_error}"
+            else f"{user_prompt}\nRepair previous JSON error: {last_error}"
         )
         resp = await ctx.llm.generate_json(
             system_prompt=_EXTRACT_SYSTEM_PROMPT,
@@ -84,16 +81,13 @@ async def _handle_extract_facts(
         )
         total_tokens += resp.total_tokens
         payload = resp.parsed_json if isinstance(resp.parsed_json, dict) else None
-        if (
-            payload is None
-            or "facts" not in payload
-            or not isinstance(payload["facts"], list)
-        ):
-            last_error = "Response must be JSON object with a 'facts' list."
-            continue
-        verified = _filter_sourced_facts(payload["facts"])
-        return {"facts": verified}, False, total_tokens
-
+        if payload and isinstance(payload.get("facts"), list):
+            return (
+                {"facts": _filter_sourced_facts(payload["facts"])},
+                False,
+                total_tokens,
+            )
+        last_error = "Response must be JSON object with a 'facts' list."
     raise ValueError(f"extract_facts failed schema validation: {last_error}")
 
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from google.adk.sessions import InMemorySessionService
@@ -10,7 +9,8 @@ from google.adk.sessions import InMemorySessionService
 from app.agent.adk_roles import build_adk_agents, build_final_payload, collect_facts
 from app.agent.critic import evaluate_step
 from app.agent.executor import select_tool_call
-from app.agent.planner import create_plan, replan_remaining
+from app.agent.plan_runner import execute_plan_waves
+from app.agent.planner import create_plan
 from app.agent.state import PlanStep, RunState
 from app.agent.synthesizer import synthesize_and_act
 from app.security.guardrails import GuardrailViolation
@@ -32,10 +32,7 @@ def _emit_observation(
     state.emit(
         "observation",
         {
-            "step_id": step.id,
-            "tool": tool,
-            "ok": env.ok,
-            "data": env.data,
+            "step_id": step.id, "tool": tool, "ok": env.ok, "data": env.data,
             "error": env.error.model_dump() if env.error else None,
             "meta": env.meta.model_dump(),
         },
@@ -46,12 +43,8 @@ class OrionOrchestrator:
     """Autonomous multi-agent orchestrator backed by Google ADK session state."""
 
     def __init__(
-        self,
-        *,
-        llm: LLMProtocol,
-        registry: ToolRegistry,
-        model: str = "gemini-2.5-flash",
-        critic_model: str = "gemini-2.5-flash-lite",
+        self, *, llm: LLMProtocol, registry: ToolRegistry,
+        model: str = "gemini-2.5-flash", critic_model: str = "gemini-2.5-flash-lite",
     ) -> None:
         self._llm, self._registry = llm, registry
         self._model, self._critic_model = model, critic_model
@@ -63,29 +56,19 @@ class OrionOrchestrator:
     ) -> tuple[bool, str]:
         """Run one select -> guardrail -> execute -> critic cycle."""
         call_req, exec_tokens = await select_tool_call(
-            step=step,
-            goal=state.goal,
-            recent_observations=state.observations,
-            prior_error=prior_error,
-            llm=self._llm,
-            registry=self._registry,
-            guardrails=state.guardrails,
-            model=self._model,
+            step=step, goal=state.goal, recent_observations=state.observations,
+            prior_error=prior_error, llm=self._llm, registry=self._registry,
+            guardrails=state.guardrails, model=self._model,
         )
         state.tokens_total += exec_tokens
         state.guardrails.check_and_record_tool_call(call_req.name, call_req.args)
-        state.emit(
-            "tool_call",
-            {"step_id": step.id, "tool": call_req.name, "args": call_req.args},
-        )
+        payload = {"step_id": step.id, "tool": call_req.name, "args": call_req.args}
+        state.emit("tool_call", payload)
         env = await self._registry.execute(call_req.name, call_req.args, tool_ctx)
         _emit_observation(step, call_req.name, env, state)
         verdict, crit_tok = await evaluate_step(
-            step=step,
-            envelope=env,
-            llm=self._llm,
-            guardrails=state.guardrails,
-            critic_model=self._critic_model,
+            step=step, envelope=env, llm=self._llm,
+            guardrails=state.guardrails, critic_model=self._critic_model,
         )
         state.tokens_total += crit_tok
         if verdict.passed:
@@ -102,10 +85,10 @@ class OrionOrchestrator:
         for attempt in range(max_retries + 1):
             step.status = "running" if attempt == 0 else "retrying"
             try:
-                passed, reason = await self._execute_attempt(
+                ok, reason = await self._execute_attempt(
                     step, prior_error, state, tool_ctx
                 )
-                if passed:
+                if ok:
                     step.status = "done"
                     return True
                 prior_error, action = reason, "retry_with_reformulation"
@@ -116,126 +99,48 @@ class OrionOrchestrator:
                     )
                     step.status = "failed"
                     return False
-                prior_error, reason, action = (
-                    exc.message,
-                    exc.message,
-                    "switch_strategy",
-                )
+                prior_error = exc.message
+                reason, action = exc.message, "switch_strategy"
             if attempt < max_retries:
-                state.emit(
-                    "repair",
-                    {
-                        "step_id": step.id,
-                        "attempt": attempt + 1,
-                        "reason": reason[:240],
-                        "action": action,
-                    },
-                )
+                rep = {
+                    "step_id": step.id, "attempt": attempt + 1,
+                    "reason": reason[:240], "action": action,
+                }
+                state.emit("repair", rep)
         step.status = "failed"
         state.gaps.append(f"Step {step.id} failed after retries: {prior_error}")
         return False
 
-    async def _apply_replan(
-        self,
-        failed_step: PlanStep,
-        done_ids: set[int],
-        failed_ids: set[int],
-        state: RunState,
-    ) -> None:
-        """Trigger at most one re-plan when a step fails after retries."""
-        done_steps = [s for s in state.steps if s.id in done_ids]
-        new_steps, tok = await replan_remaining(
-            goal=state.goal,
-            completed_steps=done_steps,
-            failed_step=failed_step,
-            failure_reason=state.gaps[-1] if state.gaps else "Step failed",
-            available_tools=self._registry.names(),
-            llm=self._llm,
-            guardrails=state.guardrails,
-            model=self._model,
+    async def _run_pipeline(self, state: RunState, tool_ctx: ToolContext) -> None:
+        """Run plan -> wave execution -> synthesize -> emit final event."""
+        state.emit("thought", {"message": "Planning research and action steps."})
+        steps, plan_tok = await create_plan(
+            goal=state.goal, available_tools=self._registry.names(),
+            llm=self._llm, guardrails=state.guardrails, model=self._model,
         )
-        state.tokens_total += tok
-        offset = max(done_ids | failed_ids, default=0)
-        remapped = [
-            ns.model_copy(update={"id": idx, "depends_on": []})
-            for idx, ns in enumerate(new_steps, start=offset + 1)
-            if idx <= 12
-        ]
-        state.steps = done_steps + remapped
-        state.emit(
-            "repair",
-            {
-                "step_id": failed_step.id,
-                "attempt": 1,
-                "reason": f"Re-planned after step {failed_step.id} failure.",
-                "action": "replan",
-            },
-        )
+        state.tokens_total += plan_tok
+        state.steps = steps
         state.emit("plan", {"steps": [s.model_dump() for s in state.steps]})
-
-    async def _execute_plan(self, state: RunState, tool_ctx: ToolContext) -> None:
-        """Run plan steps in dependency waves, allowing at most 1 re-plan."""
-        done_ids: set[int] = set()
-        failed_ids: set[int] = set()
-        while True:
-            pending = [
-                s
-                for s in state.steps
-                if s.id not in done_ids and s.id not in failed_ids
-            ]
-            if not pending:
-                break
-            ready = [
-                s for s in pending if all(d in done_ids for d in s.depends_on)
-            ] or [pending[0]]
-            results = await asyncio.gather(
-                *(self._run_single_step(s, state, tool_ctx) for s in ready)
-            )
-            failed_step = next(
-                (s for s, ok in zip(ready, results, strict=True) if not ok), None
-            )
-            for s, ok in zip(ready, results, strict=True):
-                (done_ids if ok else failed_ids).add(s.id)
-            if (
-                failed_step
-                and state.guardrails.replans < state.guardrails.limits.max_replans
-            ):
-                try:
-                    await self._apply_replan(failed_step, done_ids, failed_ids, state)
-                except (GuardrailViolation, ValueError) as exc:
-                    state.gaps.append(f"Re-plan skipped: {exc}")
+        await execute_plan_waves(
+            state=state, tool_ctx=tool_ctx, run_step_fn=self._run_single_step,
+            registry=self._registry, llm=self._llm, model=self._model,
+        )
+        await synthesize_and_act(
+            state=state, llm=self._llm, registry=self._registry,
+            tool_ctx=tool_ctx, model=self._model,
+        )
+        state.status = "completed"
+        state.emit("final", build_final_payload(state))
 
     async def run(self, state: RunState, tool_ctx: ToolContext) -> RunState:
         """Execute the full ORION autonomous workflow and populate RunState."""
         state.status = "running"
         await self._sessions.create_session(
-            app_name="orion",
-            user_id="anonymous",
-            session_id=state.run_id,
+            app_name="orion", user_id="anonymous", session_id=state.run_id,
             state={"goal": state.goal, "adk_agents": list(self._adk_agents.keys())},
         )
         try:
-            state.emit("thought", {"message": "Planning research and action steps."})
-            steps, plan_tok = await create_plan(
-                goal=state.goal,
-                available_tools=self._registry.names(),
-                llm=self._llm,
-                guardrails=state.guardrails,
-                model=self._model,
-            )
-            state.tokens_total += plan_tok
-            state.steps = steps
-            state.emit("plan", {"steps": [s.model_dump() for s in state.steps]})
-            await self._execute_plan(state, tool_ctx)
-            await synthesize_and_act(
-                state=state,
-                llm=self._llm,
-                registry=self._registry,
-                tool_ctx=tool_ctx,
-                model=self._model,
-            )
-            state.status = "completed"
-            state.emit("final", build_final_payload(state))
+            await self._run_pipeline(state, tool_ctx)
         except Exception as exc:  # noqa: BLE001
             logger.exception("ORION run %s failed", state.run_id)
             state.status = "failed"

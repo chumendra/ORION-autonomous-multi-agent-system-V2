@@ -118,28 +118,10 @@ class ToolRegistry:
             for spec in self._tools.values()
         ]
 
-    async def execute(
-        self, name: str, raw_args: dict[str, Any], ctx: ToolContext
+    async def _invoke_spec(
+        self, spec: ToolSpec, validated: BaseModel, ctx: ToolContext, start: float
     ) -> ToolEnvelope:
-        """Validate args, optionally inject chaos failure, and invoke tool."""
-        start = time.monotonic()
-        spec = self._tools.get(name)
-        if spec is None:
-            return _error_env("UNKNOWN_TOOL", f"Unknown tool: {name}", start)
-
-        if ctx.chaos_tool == name and not ctx.chaos_triggered:
-            ctx.chaos_triggered = True
-            return _error_env(
-                "CHAOS_INJECTED",
-                f"Chaos mode injected transient failure on '{name}'.",
-                start,
-            )
-
-        try:
-            validated = spec.input_model.model_validate(raw_args)
-        except ValidationError as exc:
-            return _error_env("INVALID_ARGS", str(exc.errors()[0]["msg"]), start)
-
+        """Execute validated tool spec under timeout guard."""
         try:
             data, cached, tokens = await asyncio.wait_for(
                 spec.handler(validated, ctx), timeout=spec.timeout_seconds
@@ -152,14 +134,32 @@ class ToolRegistry:
                 meta=ToolMeta(latency_ms=elapsed, cached=cached, tokens=tokens),
             )
         except TimeoutError:
+            msg = f"Tool '{spec.name}' timed out after {spec.timeout_seconds}s."
+            return _error_env("TOOL_TIMEOUT", msg, start)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Tool '%s' failed: %s", spec.name, exc)
+            return _error_env("TOOL_ERROR", str(exc), start)
+
+    async def execute(
+        self, name: str, raw_args: dict[str, Any], ctx: ToolContext
+    ) -> ToolEnvelope:
+        """Validate args, optionally inject chaos failure, and invoke tool."""
+        start = time.monotonic()
+        spec = self._tools.get(name)
+        if spec is None:
+            return _error_env("UNKNOWN_TOOL", f"Unknown tool: {name}", start)
+        if ctx.chaos_tool == name and not ctx.chaos_triggered:
+            ctx.chaos_triggered = True
             return _error_env(
-                "TOOL_TIMEOUT",
-                f"Tool '{name}' timed out after {spec.timeout_seconds}s.",
+                "CHAOS_INJECTED",
+                f"Chaos mode injected transient failure on '{name}'.",
                 start,
             )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Tool '%s' failed: %s", name, exc)
-            return _error_env("TOOL_ERROR", str(exc), start)
+        try:
+            validated = spec.input_model.model_validate(raw_args)
+        except ValidationError as exc:
+            return _error_env("INVALID_ARGS", str(exc.errors()[0]["msg"]), start)
+        return await self._invoke_spec(spec, validated, ctx, start)
 
 
 def _error_env(code: str, message: str, start: float) -> ToolEnvelope:

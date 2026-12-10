@@ -119,16 +119,10 @@ async def _save_deliverables(
             state.artifacts.append(art)
 
 
-async def synthesize_and_act(
-    *,
-    state: RunState,
-    llm: LLMProtocol,
-    registry: ToolRegistry,
-    tool_ctx: ToolContext,
-    model: str,
-) -> None:
-    """Synthesize report from RunState facts and save downloadable artifacts."""
-    state.emit("thought", {"message": "Synthesizing verified facts into cited report."})
+async def _prepare_draft(
+    state: RunState, llm: LLMProtocol, model: str
+) -> SynthesizerOutput:
+    """Draft report sections via LLM or degrade gracefully to fallback."""
     try:
         draft, tokens = await _draft_report(state, llm, model)
         state.tokens_total += tokens
@@ -144,6 +138,20 @@ async def synthesize_and_act(
                 citations=[],
             )
         )
+    return draft
+
+
+async def synthesize_and_act(
+    *,
+    state: RunState,
+    llm: LLMProtocol,
+    registry: ToolRegistry,
+    tool_ctx: ToolContext,
+    model: str,
+) -> None:
+    """Synthesize report from RunState facts and save downloadable artifacts."""
+    state.emit("thought", {"message": "Synthesizing verified facts into cited report."})
+    draft = await _prepare_draft(state, llm, model)
     rep_data = await _run_act_tool(
         "write_report",
         {"title": draft.title, "sections": [s.model_dump() for s in draft.sections]},
