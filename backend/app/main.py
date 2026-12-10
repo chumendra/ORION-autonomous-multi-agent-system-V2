@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from slowapi.errors import RateLimitExceeded
 
-from app.api.routes import limiter, router
+from app.api.routes import limiter, router, set_dynamic_rate_limit
 from app.api.schemas import ErrorDetail, ErrorResponse
 from app.config import Settings, load_settings
 from app.security.ratelimit import ConcurrencyLimiter
@@ -53,63 +53,66 @@ def _add_security_headers(request: Request, response: Response) -> Response:
     return response
 
 
+async def _handle_validation(
+    _req: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """Format Pydantic request validation errors into uniform JSON."""
+    errs = exc.errors()
+    msg = errs[0].get("msg", "Invalid request payload.") if errs else "Invalid input."
+    return _error_json(
+        422, "VALIDATION_ERROR", str(msg), "Check input length and types."
+    )
+
+
+async def _handle_rate_limit(_req: Request, exc: RateLimitExceeded) -> JSONResponse:
+    """Format slowapi 429 errors into uniform JSON."""
+    return _error_json(
+        429, "RATE_LIMIT_EXCEEDED", f"Rate limit exceeded: {exc.detail}", "Wait 60s."
+    )
+
+
+async def _handle_http_error(_req: Request, exc: HTTPException) -> JSONResponse:
+    """Format HTTPException errors into uniform JSON."""
+    codes = {
+        404: "NOT_FOUND",
+        422: "VALIDATION_ERROR",
+        429: "RATE_LIMIT_EXCEEDED",
+        504: "TIMEOUT",
+    }
+    hints = {
+        404: "Verify the run or artifact ID.",
+        422: "Provide a 10-500 char goal.",
+        429: "Wait before starting another run.",
+        504: "Retry with a simpler goal.",
+    }
+    return _error_json(
+        exc.status_code,
+        codes.get(exc.status_code, "HTTP_ERROR"),
+        str(exc.detail),
+        hints.get(exc.status_code, "Review your request parameters."),
+    )
+
+
+async def _handle_internal_error(_req: Request, exc: Exception) -> JSONResponse:
+    """Return sanitized 500 JSON without leaking stack traces."""
+    logger.exception("Unhandled error: %s", type(exc).__name__)
+    return _error_json(
+        500, "INTERNAL_ERROR", "An internal server error occurred.", "Retry shortly."
+    )
+
+
 def _register_exception_handlers(app: FastAPI) -> None:
     """Register uniform JSON error handlers for 422, 429, 404, 504, and 500."""
-
-    @app.exception_handler(RequestValidationError)
-    async def validation_handler(
-        _req: Request, exc: RequestValidationError
-    ) -> JSONResponse:
-        msg = (
-            exc.errors()[0].get("msg", "Invalid request payload.")
-            if exc.errors()
-            else "Invalid input."
-        )
-        return _error_json(
-            422, "VALIDATION_ERROR", str(msg), "Check input length and types."
-        )
-
-    @app.exception_handler(RateLimitExceeded)
-    async def rate_limit_handler(_req: Request, exc: RateLimitExceeded) -> JSONResponse:
-        return _error_json(
-            429,
-            "RATE_LIMIT_EXCEEDED",
-            f"Rate limit exceeded: {exc.detail}",
-            "Wait 60 seconds and retry.",
-        )
-
-    @app.exception_handler(HTTPException)
-    async def http_handler(_req: Request, exc: HTTPException) -> JSONResponse:
-        codes = {
-            404: "NOT_FOUND",
-            422: "VALIDATION_ERROR",
-            429: "RATE_LIMIT_EXCEEDED",
-            504: "TIMEOUT",
-        }
-        hints = {
-            404: "Verify the run or artifact ID.",
-            422: "Provide a 10-500 char goal.",
-            429: "Wait before starting another run.",
-            504: "Retry with a simpler goal.",
-        }
-        code = codes.get(exc.status_code, "HTTP_ERROR")
-        hint = hints.get(exc.status_code, "Review your request parameters.")
-        return _error_json(exc.status_code, code, str(exc.detail), hint)
-
-    @app.exception_handler(Exception)
-    async def internal_handler(_req: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Unhandled error: %s", type(exc).__name__)
-        return _error_json(
-            500,
-            "INTERNAL_ERROR",
-            "An internal server error occurred.",
-            "Retry shortly.",
-        )
+    app.add_exception_handler(RequestValidationError, _handle_validation)  # type: ignore[arg-type]
+    app.add_exception_handler(RateLimitExceeded, _handle_rate_limit)  # type: ignore[arg-type]
+    app.add_exception_handler(HTTPException, _handle_http_error)  # type: ignore[arg-type]
+    app.add_exception_handler(Exception, _handle_internal_error)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Construct and configure the FastAPI application."""
     cfg = settings or load_settings()
+    set_dynamic_rate_limit(cfg.rate_limit)
     app = FastAPI(
         title="ORION Autonomous Research & Action Operator API",
         description="Multi-agent research operator on Google ADK and Gemini 2.5 Flash.",

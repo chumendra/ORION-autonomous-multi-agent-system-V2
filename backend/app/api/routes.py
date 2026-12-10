@@ -20,7 +20,18 @@ from app.tools import ToolContext, build_default_registry
 from app.tools.artifacts import resolve_artifact_path
 
 limiter = create_rate_limiter("5/minute")
+_rate_limit_cfg = {"value": "5/minute"}
 router = APIRouter(prefix="/api", tags=["ORION Runs"])
+
+
+def set_dynamic_rate_limit(value: str) -> None:
+    """Update the active rate limit string from Settings."""
+    _rate_limit_cfg["value"] = value
+
+
+def _current_rate_limit(*_args: object) -> str:
+    """Return configured rate limit string for slowapi."""
+    return _rate_limit_cfg["value"]
 
 
 def _get_llm(request: Request) -> LLMProtocol:
@@ -53,34 +64,14 @@ async def _run_background(
         await concurrency_limiter.release(client_ip)  # type: ignore[attr-defined]
 
 
-@router.post(
-    "/runs",
-    response_model=CreateRunResponse,
-    status_code=202,
-    responses={422: {"model": ErrorResponse}, 429: {"model": ErrorResponse}},
-    summary="Start an autonomous ORION run",
-    description="Validates goal input, checks limits, and starts the ADK loop.",
-)
-@limiter.limit("5/minute")
-async def create_run(request: Request, body: CreateRunRequest) -> CreateRunResponse:
-    """Validate goal, reserve concurrency slot, and start background ADK run."""
-    try:
-        clean_goal = sanitize_goal(body.goal)
-    except InputValidationError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    client_ip = get_remote_address(request)
-    conc = request.app.state.concurrency
-    if not await conc.acquire(client_ip):
-        raise HTTPException(
-            status_code=429,
-            detail="One run is already active for your IP. Wait for it to finish.",
-        )
-
+def _spawn_run(
+    request: Request, clean_goal: str, chaos_mode: bool, client_ip: str
+) -> RunState:
+    """Create RunState, ToolContext, and launch background orchestrator task."""
     run_id = f"run_{uuid.uuid4().hex[:12]}"
     cfg = request.app.state.settings
     state = RunState(
-        run_id=run_id, goal=clean_goal, chaos_mode=body.chaos_mode, with_queue=True
+        run_id=run_id, goal=clean_goal, chaos_mode=chaos_mode, with_queue=True
     )
     request.app.state.runs[run_id] = state
     llm = _get_llm(request)
@@ -89,7 +80,7 @@ async def create_run(request: Request, body: CreateRunRequest) -> CreateRunRespo
         artifacts_dir=cfg.artifacts_dir,
         cache=request.app.state.cache,
         llm=llm,
-        chaos_tool="web_search" if body.chaos_mode else None,
+        chaos_tool="web_search" if chaos_mode else None,
         url_resolver=getattr(request.app.state, "url_resolver_override", None),
     )
     orch = OrionOrchestrator(
@@ -98,11 +89,41 @@ async def create_run(request: Request, body: CreateRunRequest) -> CreateRunRespo
         model=cfg.orion_model,
         critic_model=cfg.orion_critic_model,
     )
-    task = asyncio.create_task(_run_background(state, orch, ctx, conc, client_ip))
+    task = asyncio.create_task(
+        _run_background(state, orch, ctx, request.app.state.concurrency, client_ip)
+    )
     request.app.state.tasks.add(task)
     task.add_done_callback(request.app.state.tasks.discard)
+    return state
+
+
+@router.post(
+    "/runs",
+    response_model=CreateRunResponse,
+    status_code=202,
+    responses={422: {"model": ErrorResponse}, 429: {"model": ErrorResponse}},
+    summary="Start an autonomous ORION run",
+    description="Validates goal input, checks limits, and starts the ADK loop.",
+)
+@limiter.limit(_current_rate_limit)
+async def create_run(request: Request, body: CreateRunRequest) -> CreateRunResponse:
+    """Validate goal, reserve concurrency slot, and start background ADK run."""
+    try:
+        clean_goal = sanitize_goal(body.goal)
+    except InputValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    client_ip = get_remote_address(request)
+    if not await request.app.state.concurrency.acquire(client_ip):
+        raise HTTPException(
+            status_code=429,
+            detail="One run is already active for your IP. Wait for it to finish.",
+        )
+    state = _spawn_run(request, clean_goal, body.chaos_mode, client_ip)
     return CreateRunResponse(
-        run_id=run_id, status=state.status, events_url=f"/api/runs/{run_id}/events"
+        run_id=state.run_id,
+        status=state.status,
+        events_url=f"/api/runs/{state.run_id}/events",
     )
 
 
