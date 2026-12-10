@@ -22,8 +22,11 @@ async def test_fetch_url_success_and_cache_hit(
         return_value=httpx.Response(
             200,
             headers={"content-type": "text/html; charset=utf-8"},
-            text="<html><head><title>Pricing</title></head>"
-            "<body><script>bad()</script><p>Free tier: 50k reads/day.</p></body></html>",
+            text=(
+                "<html><head><title>Pricing</title></head>"
+                "<body><script>bad()</script>"
+                "<p>Free tier: 50k reads/day.</p></body></html>"
+            ),
         )
     )
     registry = build_default_registry()

@@ -31,6 +31,10 @@ def test_url_guard_allows_public_https() -> None:
         ("https://rebind.example.com/hook", ["172.16.0.5"]),
         ("https://user:pass@example.com/auth", ["93.184.216.34"]),
         ("https://example.com:8443/custom", ["93.184.216.34"]),
+        ("https://[::1]/loopback", ["::1"]),
+        ("https://ipv6-ula.example/hook", ["fd00::1"]),
+        ("https://cgnat.example/hook", ["100.64.0.1"]),
+        ("https://empty.example/hook", ["not-an-ip"]),
     ],
 )
 def test_url_guard_blocks_ssrf_vectors(
@@ -39,3 +43,9 @@ def test_url_guard_blocks_ssrf_vectors(
     """Non-HTTPS schemes, private/metadata IPs, and rebinding hosts are blocked."""
     with pytest.raises(SSRFError):
         validate_https_url(bad_url, resolver=lambda _h: resolved_ips)
+
+
+def test_url_guard_rejects_empty_hostname() -> None:
+    """URL missing hostname fails SSRF validation."""
+    with pytest.raises(SSRFError):
+        validate_https_url("https:///only-path")

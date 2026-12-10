@@ -53,7 +53,13 @@ class FakeLLM:
         )
         if self._json:
             return self._json.pop(0)
-        return LLMResponse(text="{}", parsed_json={}, tokens_in=10, tokens_out=10, total_tokens=20)
+        return LLMResponse(
+            text="{}",
+            parsed_json={},
+            tokens_in=10,
+            tokens_out=10,
+            total_tokens=20,
+        )
 
     async def generate_with_tools(
         self,

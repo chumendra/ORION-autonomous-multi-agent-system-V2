@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from app.tools.artifacts import MAX_ARTIFACT_BYTES, resolve_artifact_path, save_safe_artifact
+from app.tools import ToolContext, build_default_registry
+from app.tools.artifacts import (
+    MAX_ARTIFACT_BYTES,
+    resolve_artifact_path,
+    save_safe_artifact,
+)
 
 
 def test_save_artifact_and_resolve(tmp_artifacts_dir: Path) -> None:
@@ -47,3 +52,28 @@ def test_save_artifact_enforces_size_cap(tmp_artifacts_dir: Path) -> None:
     oversized = "x" * (MAX_ARTIFACT_BYTES + 1)
     with pytest.raises(ValueError, match="exceeds"):
         save_safe_artifact(tmp_artifacts_dir, "run1", "big", oversized, "md")
+
+
+@pytest.mark.asyncio
+async def test_registry_chaos_unknown_and_save_artifact(
+    tmp_artifacts_dir: Path,
+) -> None:
+    """Registry exports declarations, injects one chaos failure, and runs tools."""
+    registry = build_default_registry()
+    assert len(registry.declarations()) == 8
+    ctx = ToolContext(
+        run_id="run1", artifacts_dir=tmp_artifacts_dir, chaos_tool="save_artifact"
+    )
+    unknown = await registry.execute("nonexistent", {}, ctx)
+    assert unknown.ok is False and unknown.error.code == "UNKNOWN_TOOL"
+
+    chaos = await registry.execute(
+        "save_artifact", {"name": "brief", "content": "# Hi", "kind": "md"}, ctx
+    )
+    assert chaos.ok is False and chaos.error.code == "CHAOS_INJECTED"
+
+    recovered = await registry.execute(
+        "save_artifact", {"name": "brief", "content": "# Hi", "kind": "md"}, ctx
+    )
+    assert recovered.ok is True
+    assert recovered.data["filename"] == "brief.md"

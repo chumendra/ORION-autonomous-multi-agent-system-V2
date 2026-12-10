@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 
+from app.services.llm import LLMResponse
 from app.tools import ToolContext, build_default_registry
 from app.tools.compare_table import build_compare_table
 from app.tools.report import ReportSection, render_cited_markdown
+from tests.conftest import FakeLLM
 
 
 def test_report_escapes_html_and_flags_unverified() -> None:
@@ -70,3 +72,46 @@ async def test_action_plan_deterministic_fallback(tmp_artifacts_dir: Path) -> No
     steps = res.data["steps"]
     assert 3 <= len(steps) <= 7
     assert [s["order"] for s in steps] == list(range(1, len(steps) + 1))
+
+
+@pytest.mark.asyncio
+async def test_action_plan_with_llm_draft(tmp_artifacts_dir: Path) -> None:
+    """create_action_plan normalizes LLM-drafted steps deterministically."""
+    fake_llm = FakeLLM(
+        json_responses=[
+            LLMResponse(
+                parsed_json={
+                    "steps": [
+                        {
+                            "order": 9,
+                            "action": "Set up Supabase",
+                            "owner": "Dev",
+                            "due_hint": "Day 1",
+                        },
+                        {
+                            "order": 9,
+                            "action": "Configure Auth",
+                            "owner": "Dev",
+                            "due_hint": "Day 1",
+                        },
+                        {
+                            "order": 9,
+                            "action": "Deploy App",
+                            "owner": "Team",
+                            "due_hint": "Day 2",
+                        },
+                    ]
+                },
+                total_tokens=30,
+            )
+        ]
+    )
+    registry = build_default_registry()
+    ctx = ToolContext(run_id="run1", artifacts_dir=tmp_artifacts_dir, llm=fake_llm)
+    res = await registry.execute(
+        "create_action_plan",
+        {"findings": {"winner": "Supabase"}, "goal": "Evaluate Firebase vs Supabase"},
+        ctx,
+    )
+    assert res.ok is True
+    assert [s["order"] for s in res.data["steps"]] == [1, 2, 3]
