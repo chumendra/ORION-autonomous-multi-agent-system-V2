@@ -21,7 +21,9 @@ async def _ask_critic_llm(
     base_user = "Evaluate whether the observation satisfies the success_check."
     for attempt in range(2):
         guardrails.record_gemini_call()
-        prompt = base_user if attempt == 0 else f"{base_user}\nFix JSON error: {last_err}"
+        prompt = (
+            base_user if attempt == 0 else f"{base_user}\nFix JSON error: {last_err}"
+        )
         resp = await llm.generate_json(
             system_prompt=sys_prompt,
             user_prompt=prompt,

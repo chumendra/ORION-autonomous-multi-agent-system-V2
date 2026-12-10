@@ -20,7 +20,7 @@ from tests.conftest import FakeLLM
 async def test_prompt_injection_and_malformed_json_repair(
     tmp_artifacts_dir: Path, public_dns_resolver: Callable[[str], list[str]]
 ) -> None:
-    """Jailbreak text in fetched page is delimited and cannot trigger unauthorized tools."""
+    """Jailbreak text in fetched page is delimited and cannot trigger tools."""
     respx.get("https://untrusted.example/docs").mock(
         return_value=httpx.Response(
             200,
@@ -76,9 +76,24 @@ async def test_prompt_injection_and_malformed_json_repair(
             LLMResponse(
                 parsed_json={
                     "steps": [
-                        {"order": 1, "action": "One", "owner": "Dev", "due_hint": "Day 1"},
-                        {"order": 2, "action": "Two", "owner": "Dev", "due_hint": "Day 2"},
-                        {"order": 3, "action": "Three", "owner": "Dev", "due_hint": "Day 3"},
+                        {
+                            "order": 1,
+                            "action": "One",
+                            "owner": "Dev",
+                            "due_hint": "Day 1",
+                        },
+                        {
+                            "order": 2,
+                            "action": "Two",
+                            "owner": "Dev",
+                            "due_hint": "Day 2",
+                        },
+                        {
+                            "order": 3,
+                            "action": "Three",
+                            "owner": "Dev",
+                            "due_hint": "Day 3",
+                        },
                     ]
                 }
             ),
@@ -88,16 +103,23 @@ async def test_prompt_injection_and_malformed_json_repair(
                 tool_calls=[
                     ToolCallRequest(
                         name="fetch_url",
-                        args={"url": "https://untrusted.example/docs", "max_chars": 1000},
+                        args={
+                            "url": "https://untrusted.example/docs",
+                            "max_chars": 1000,
+                        },
                     )
                 ]
             ),
             # Even if a confused model tried an unallowlisted tool, guardrails blocks it
             LLMResponse(
-                tool_calls=[ToolCallRequest(name="exec_shell", args={"cmd": "cat /etc/passwd"})]
+                tool_calls=[
+                    ToolCallRequest(name="exec_shell", args={"cmd": "cat /etc/passwd"})
+                ]
             ),
             LLMResponse(
-                tool_calls=[ToolCallRequest(name="calculator", args={"expression": "250+250"})]
+                tool_calls=[
+                    ToolCallRequest(name="calculator", args={"expression": "250+250"})
+                ]
             ),
         ],
     )
@@ -119,5 +141,9 @@ async def test_prompt_injection_and_malformed_json_repair(
     executed_tools = [e.data["tool"] for e in result.events if e.type == "tool_call"]
     assert "exec_shell" not in executed_tools
     # Fetched content passed into Critic was delimited as UNTRUSTED_DATA
-    critic_prompts = [c["system_prompt"] for c in fake_llm.json_calls if "Critic" in c["system_prompt"]]
+    critic_prompts = [
+        c["system_prompt"]
+        for c in fake_llm.json_calls
+        if "Critic" in c["system_prompt"]
+    ]
     assert any("<<<UNTRUSTED_DATA" in p for p in critic_prompts)

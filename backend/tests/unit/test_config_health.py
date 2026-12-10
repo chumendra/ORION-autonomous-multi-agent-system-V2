@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -10,7 +12,7 @@ from app.main import create_app
 
 
 def test_load_settings_fails_fast_on_missing_key(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Missing GEMINI_API_KEY must raise ConfigError immediately."""
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
@@ -18,11 +20,11 @@ def test_load_settings_fails_fast_on_missing_key(
     monkeypatch.setenv("RATE_LIMIT", "5/minute")
 
     with pytest.raises(ConfigError, match="GEMINI_API_KEY"):
-        load_settings()
+        load_settings(env_file=tmp_path / "missing.env")
 
 
 def test_load_settings_rejects_wildcard_cors(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Wildcard '*' in ALLOWED_ORIGINS must be rejected."""
     monkeypatch.setenv("GEMINI_API_KEY", "orion-test-token")
@@ -30,7 +32,7 @@ def test_load_settings_rejects_wildcard_cors(
     monkeypatch.setenv("RATE_LIMIT", "5/minute")
 
     with pytest.raises(ConfigError, match="wildcard"):
-        load_settings()
+        load_settings(env_file=tmp_path / "missing.env")
 
 
 def test_health_endpoint_and_security_headers() -> None:

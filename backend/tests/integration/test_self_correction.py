@@ -18,11 +18,13 @@ from tests.conftest import FakeLLM
 @pytest.mark.asyncio
 @respx.mock
 async def test_self_correction_after_chaos_failure(tmp_artifacts_dir: Path) -> None:
-    """First web_search fails via Chaos mode; agent logs repair and succeeds on retry."""
+    """First search fails via Chaos mode; agent logs repair and recovers."""
     respx.get(SEARCH_FALLBACK_URL).mock(
         return_value=httpx.Response(
             200,
-            json={"query": {"search": [{"title": "Supabase", "snippet": "500MB free"}]}},
+            json={
+                "query": {"search": [{"title": "Supabase", "snippet": "500MB free"}]}
+            },
         )
     )
     fake_llm = FakeLLM(
@@ -41,7 +43,10 @@ async def test_self_correction_after_chaos_failure(tmp_artifacts_dir: Path) -> N
                 },
                 total_tokens=20,
             ),
-            LLMResponse(parsed_json={"passed": True, "reason": "Search succeeded"}, total_tokens=10),
+            LLMResponse(
+                parsed_json={"passed": True, "reason": "Search succeeded"},
+                total_tokens=10,
+            ),
             LLMResponse(
                 parsed_json={
                     "title": "Supabase Brief",
@@ -58,9 +63,24 @@ async def test_self_correction_after_chaos_failure(tmp_artifacts_dir: Path) -> N
             LLMResponse(
                 parsed_json={
                     "steps": [
-                        {"order": 1, "action": "Create project", "owner": "Dev", "due_hint": "Day 1"},
-                        {"order": 2, "action": "Enable Auth", "owner": "Dev", "due_hint": "Day 1"},
-                        {"order": 3, "action": "Launch", "owner": "Team", "due_hint": "Day 2"},
+                        {
+                            "order": 1,
+                            "action": "Create project",
+                            "owner": "Dev",
+                            "due_hint": "Day 1",
+                        },
+                        {
+                            "order": 2,
+                            "action": "Enable Auth",
+                            "owner": "Dev",
+                            "due_hint": "Day 1",
+                        },
+                        {
+                            "order": 3,
+                            "action": "Launch",
+                            "owner": "Team",
+                            "due_hint": "Day 2",
+                        },
                     ]
                 },
                 total_tokens=20,
@@ -68,12 +88,16 @@ async def test_self_correction_after_chaos_failure(tmp_artifacts_dir: Path) -> N
         ],
         tool_responses=[
             LLMResponse(
-                tool_calls=[ToolCallRequest(name="web_search", args={"query": "Supabase free"})],
+                tool_calls=[
+                    ToolCallRequest(name="web_search", args={"query": "Supabase free"})
+                ],
                 total_tokens=10,
             ),
             LLMResponse(
                 tool_calls=[
-                    ToolCallRequest(name="web_search", args={"query": "Supabase pricing limits"})
+                    ToolCallRequest(
+                        name="web_search", args={"query": "Supabase pricing limits"}
+                    )
                 ],
                 total_tokens=10,
             ),
@@ -81,9 +105,14 @@ async def test_self_correction_after_chaos_failure(tmp_artifacts_dir: Path) -> N
     )
 
     orch = OrionOrchestrator(llm=fake_llm, registry=build_default_registry())
-    state = RunState(run_id="run_chaos", goal="Check Supabase free tier limits", chaos_mode=True)
+    state = RunState(
+        run_id="run_chaos", goal="Check Supabase free tier limits", chaos_mode=True
+    )
     ctx = ToolContext(
-        run_id="run_chaos", artifacts_dir=tmp_artifacts_dir, llm=fake_llm, chaos_tool="web_search"
+        run_id="run_chaos",
+        artifacts_dir=tmp_artifacts_dir,
+        llm=fake_llm,
+        chaos_tool="web_search",
     )
 
     result = await orch.run(state, ctx)

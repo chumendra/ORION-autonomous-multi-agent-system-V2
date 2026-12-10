@@ -28,7 +28,9 @@ def build_adk_agents(
     return {
         "planner": LlmAgent(name="orion_planner", model=model, instruction="Plan."),
         "executor": LlmAgent(name="orion_executor", model=model, instruction="Act."),
-        "critic": LlmAgent(name="orion_critic", model=critic_model, instruction="Check."),
+        "critic": LlmAgent(
+            name="orion_critic", model=critic_model, instruction="Check."
+        ),
         "synthesizer": LlmAgent(
             name="orion_synthesizer", model=model, instruction="Report."
         ),
@@ -44,11 +46,13 @@ def _collect_facts(data: dict[str, Any] | None, state: RunState) -> None:
     elif isinstance(data.get("results"), list):
         for item in data["results"][:3]:
             if item.get("url"):
-                state.facts.append({
-                    "claim": item.get("title", "Source"),
-                    "value": item.get("snippet", "")[:200],
-                    "source_url": item["url"],
-                })
+                state.facts.append(
+                    {
+                        "claim": item.get("title", "Source"),
+                        "value": item.get("snippet", "")[:200],
+                        "source_url": item["url"],
+                    }
+                )
 
 
 def _build_final_payload(state: RunState) -> dict[str, Any]:
@@ -77,8 +81,12 @@ class OrionOrchestrator:
     """Autonomous multi-agent orchestrator backed by Google ADK session state."""
 
     def __init__(
-        self, *, llm: LLMProtocol, registry: ToolRegistry,
-        model: str = "gemini-2.5-flash", critic_model: str = "gemini-2.5-flash-lite",
+        self,
+        *,
+        llm: LLMProtocol,
+        registry: ToolRegistry,
+        model: str = "gemini-2.5-flash",
+        critic_model: str = "gemini-2.5-flash-lite",
     ) -> None:
         self._llm, self._registry = llm, registry
         self._model, self._critic_model = model, critic_model
@@ -90,14 +98,20 @@ class OrionOrchestrator:
     ) -> tuple[bool, str]:
         """Run one select -> guardrail -> execute -> critic cycle."""
         call_req, exec_tokens = await select_tool_call(
-            step=step, goal=state.goal, recent_observations=state.observations,
-            prior_error=prior_error, llm=self._llm, registry=self._registry,
-            guardrails=state.guardrails, model=self._model,
+            step=step,
+            goal=state.goal,
+            recent_observations=state.observations,
+            prior_error=prior_error,
+            llm=self._llm,
+            registry=self._registry,
+            guardrails=state.guardrails,
+            model=self._model,
         )
         state.tokens_total += exec_tokens
         state.guardrails.check_and_record_tool_call(call_req.name, call_req.args)
         state.emit(
-            "tool_call", {"step_id": step.id, "tool": call_req.name, "args": call_req.args}
+            "tool_call",
+            {"step_id": step.id, "tool": call_req.name, "args": call_req.args},
         )
         env = await self._registry.execute(call_req.name, call_req.args, tool_ctx)
         state.tokens_total += env.meta.tokens
@@ -105,14 +119,23 @@ class OrionOrchestrator:
         state.observations.append(
             {"step_id": step.id, "tool": call_req.name, "ok": env.ok, "data": env.data}
         )
-        state.emit("observation", {
-            "step_id": step.id, "tool": call_req.name, "ok": env.ok, "data": env.data,
-            "error": env.error.model_dump() if env.error else None,
-            "meta": env.meta.model_dump(),
-        })
+        state.emit(
+            "observation",
+            {
+                "step_id": step.id,
+                "tool": call_req.name,
+                "ok": env.ok,
+                "data": env.data,
+                "error": env.error.model_dump() if env.error else None,
+                "meta": env.meta.model_dump(),
+            },
+        )
         verdict, crit_tok = await evaluate_step(
-            step=step, envelope=env, llm=self._llm,
-            guardrails=state.guardrails, critic_model=self._critic_model,
+            step=step,
+            envelope=env,
+            llm=self._llm,
+            guardrails=state.guardrails,
+            critic_model=self._critic_model,
         )
         state.tokens_total += crit_tok
         if verdict.passed:
@@ -129,37 +152,58 @@ class OrionOrchestrator:
         for attempt in range(max_retries + 1):
             step.status = "running" if attempt == 0 else "retrying"
             try:
-                passed, reason = await self._execute_attempt(step, prior_error, state, tool_ctx)
+                passed, reason = await self._execute_attempt(
+                    step, prior_error, state, tool_ctx
+                )
                 if passed:
                     step.status = "done"
                     return True
                 prior_error, action = reason, "retry_with_reformulation"
             except GuardrailViolation as exc:
                 if exc.code == "DUPLICATE_TOOL_CALL" and attempt < max_retries:
-                    prior_error, reason, action = exc.message, exc.message, "switch_strategy"
+                    prior_error, reason, action = (
+                        exc.message,
+                        exc.message,
+                        "switch_strategy",
+                    )
                 else:
-                    state.gaps.append(f"Step {step.id} stopped ({exc.code}): {exc.message}")
+                    state.gaps.append(
+                        f"Step {step.id} stopped ({exc.code}): {exc.message}"
+                    )
                     step.status = "failed"
                     return False
             if attempt < max_retries:
-                state.emit("repair", {
-                    "step_id": step.id, "attempt": attempt + 1,
-                    "reason": reason[:240], "action": action,
-                })
+                state.emit(
+                    "repair",
+                    {
+                        "step_id": step.id,
+                        "attempt": attempt + 1,
+                        "reason": reason[:240],
+                        "action": action,
+                    },
+                )
         step.status = "failed"
         state.gaps.append(f"Step {step.id} failed after retries: {prior_error}")
         return False
 
     async def _apply_replan(
-        self, failed_step: PlanStep, done_ids: set[int], failed_ids: set[int], state: RunState
+        self,
+        failed_step: PlanStep,
+        done_ids: set[int],
+        failed_ids: set[int],
+        state: RunState,
     ) -> None:
         """Trigger at most one re-plan when a step fails after retries."""
         done_steps = [s for s in state.steps if s.id in done_ids]
         new_steps, tok = await replan_remaining(
-            goal=state.goal, completed_steps=done_steps, failed_step=failed_step,
+            goal=state.goal,
+            completed_steps=done_steps,
+            failed_step=failed_step,
             failure_reason=state.gaps[-1] if state.gaps else "Step failed",
-            available_tools=self._registry.names(), llm=self._llm,
-            guardrails=state.guardrails, model=self._model,
+            available_tools=self._registry.names(),
+            llm=self._llm,
+            guardrails=state.guardrails,
+            model=self._model,
         )
         state.tokens_total += tok
         offset = max(done_ids | failed_ids, default=0)
@@ -169,10 +213,15 @@ class OrionOrchestrator:
             if idx <= 12
         ]
         state.steps = done_steps + remapped
-        state.emit("repair", {
-            "step_id": failed_step.id, "attempt": 1,
-            "reason": f"Re-planned after step {failed_step.id} failure.", "action": "replan",
-        })
+        state.emit(
+            "repair",
+            {
+                "step_id": failed_step.id,
+                "attempt": 1,
+                "reason": f"Re-planned after step {failed_step.id} failure.",
+                "action": "replan",
+            },
+        )
         state.emit("plan", {"steps": [s.model_dump() for s in state.steps]})
 
     async def _execute_plan(self, state: RunState, tool_ctx: ToolContext) -> None:
@@ -181,7 +230,9 @@ class OrionOrchestrator:
         failed_ids: set[int] = set()
         while True:
             pending = [
-                s for s in state.steps if s.id not in done_ids and s.id not in failed_ids
+                s
+                for s in state.steps
+                if s.id not in done_ids and s.id not in failed_ids
             ]
             if not pending:
                 break
@@ -196,7 +247,10 @@ class OrionOrchestrator:
             )
             for s, ok in zip(ready, results, strict=True):
                 (done_ids if ok else failed_ids).add(s.id)
-            if failed_step and state.guardrails.replans < state.guardrails.limits.max_replans:
+            if (
+                failed_step
+                and state.guardrails.replans < state.guardrails.limits.max_replans
+            ):
                 try:
                     await self._apply_replan(failed_step, done_ids, failed_ids, state)
                 except (GuardrailViolation, ValueError) as exc:
@@ -206,22 +260,30 @@ class OrionOrchestrator:
         """Execute the full ORION autonomous workflow and populate RunState."""
         state.status = "running"
         await self._sessions.create_session(
-            app_name="orion", user_id="anonymous", session_id=state.run_id,
+            app_name="orion",
+            user_id="anonymous",
+            session_id=state.run_id,
             state={"goal": state.goal, "adk_agents": list(self._adk_agents.keys())},
         )
         try:
             state.emit("thought", {"message": "Planning research and action steps."})
             steps, plan_tok = await create_plan(
-                goal=state.goal, available_tools=self._registry.names(),
-                llm=self._llm, guardrails=state.guardrails, model=self._model,
+                goal=state.goal,
+                available_tools=self._registry.names(),
+                llm=self._llm,
+                guardrails=state.guardrails,
+                model=self._model,
             )
             state.tokens_total += plan_tok
             state.steps = steps
             state.emit("plan", {"steps": [s.model_dump() for s in state.steps]})
             await self._execute_plan(state, tool_ctx)
             await synthesize_and_act(
-                state=state, llm=self._llm, registry=self._registry,
-                tool_ctx=tool_ctx, model=self._model,
+                state=state,
+                llm=self._llm,
+                registry=self._registry,
+                tool_ctx=tool_ctx,
+                model=self._model,
             )
             state.status = "completed"
             state.emit("final", _build_final_payload(state))

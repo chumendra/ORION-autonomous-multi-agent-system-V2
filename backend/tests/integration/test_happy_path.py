@@ -39,7 +39,10 @@ async def test_happy_path_end_to_end(
         return_value=httpx.Response(
             200,
             headers={"content-type": "text/html"},
-            text="<html><title>Firebase Pricing</title><body>Spark: $0/mo, 1GiB.</body></html>",
+            text=(
+                "<html><title>Firebase Pricing</title>"
+                "<body>Spark: $0/mo, 1GiB.</body></html>"
+            ),
         )
     )
 
@@ -75,11 +78,19 @@ async def test_happy_path_end_to_end(
                 total_tokens=40,
             ),
             # 2. Critic step 1
-            LLMResponse(parsed_json={"passed": True, "reason": "2 results found"}, total_tokens=15),
+            LLMResponse(
+                parsed_json={"passed": True, "reason": "2 results found"},
+                total_tokens=15,
+            ),
             # 3. Critic step 2
-            LLMResponse(parsed_json={"passed": True, "reason": "Pricing fetched"}, total_tokens=15),
+            LLMResponse(
+                parsed_json={"passed": True, "reason": "Pricing fetched"},
+                total_tokens=15,
+            ),
             # 4. Critic step 3
-            LLMResponse(parsed_json={"passed": True, "reason": "Calculated 50"}, total_tokens=15),
+            LLMResponse(
+                parsed_json={"passed": True, "reason": "Calculated 50"}, total_tokens=15
+            ),
             # 5. Synthesizer
             LLMResponse(
                 parsed_json={
@@ -87,7 +98,10 @@ async def test_happy_path_end_to_end(
                     "sections": [
                         {
                             "heading": "Pricing Comparison",
-                            "body": "Firebase Spark offers 50k reads; Supabase offers 500MB.",
+                            "body": (
+                                "Firebase Spark has 50k reads; "
+                                "Supabase has 500MB."
+                            ),
                             "citations": ["https://firebase.google.com/pricing"],
                         }
                     ],
@@ -98,9 +112,24 @@ async def test_happy_path_end_to_end(
             LLMResponse(
                 parsed_json={
                     "steps": [
-                        {"order": 1, "action": "Pick Supabase", "owner": "Team", "due_hint": "Day 1"},
-                        {"order": 2, "action": "Init DB", "owner": "Dev", "due_hint": "Day 1"},
-                        {"order": 3, "action": "Deploy MVP", "owner": "Dev", "due_hint": "Day 2"},
+                        {
+                            "order": 1,
+                            "action": "Pick Supabase",
+                            "owner": "Team",
+                            "due_hint": "Day 1",
+                        },
+                        {
+                            "order": 2,
+                            "action": "Init DB",
+                            "owner": "Dev",
+                            "due_hint": "Day 1",
+                        },
+                        {
+                            "order": 3,
+                            "action": "Deploy MVP",
+                            "owner": "Dev",
+                            "due_hint": "Day 2",
+                        },
                     ]
                 },
                 total_tokens=30,
@@ -111,7 +140,10 @@ async def test_happy_path_end_to_end(
                 tool_calls=[
                     ToolCallRequest(
                         name="web_search",
-                        args={"query": "Firebase vs Supabase pricing", "max_results": 2},
+                        args={
+                            "query": "Firebase vs Supabase pricing",
+                            "max_results": 2,
+                        },
                     )
                 ],
                 total_tokens=20,
@@ -120,7 +152,10 @@ async def test_happy_path_end_to_end(
                 tool_calls=[
                     ToolCallRequest(
                         name="fetch_url",
-                        args={"url": "https://firebase.google.com/pricing", "max_chars": 1000},
+                        args={
+                            "url": "https://firebase.google.com/pricing",
+                            "max_chars": 1000,
+                        },
                     )
                 ],
                 total_tokens=20,
@@ -136,7 +171,9 @@ async def test_happy_path_end_to_end(
 
     registry = build_default_registry()
     orch = OrionOrchestrator(llm=fake_llm, registry=registry)
-    state = RunState(run_id="run_happy", goal="Evaluate Firebase vs Supabase for a hackathon")
+    state = RunState(
+        run_id="run_happy", goal="Evaluate Firebase vs Supabase for a hackathon"
+    )
     ctx = ToolContext(
         run_id="run_happy",
         artifacts_dir=tmp_artifacts_dir,
