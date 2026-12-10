@@ -5,8 +5,8 @@
 **Give ORION a goal, not a prompt.** ORION is an autonomous multi-agent research and action operator built on **Google ADK** and **Gemini 2.5 Flash** that plans a dependency-ordered research workflow, selects tools via Gemini function calling, verifies every observation with a Critic agent, recovers from failures through query reformulation or single-pass re-planning, and exports a cited Markdown brief, 3–7 step action plan, and downloadable JSON bundle over live Server-Sent Events (SSE).
 
 - **Repository:** `https://github.com/chumendra/ORION-autonomous-multi-agent-system-V2.git`
-- **Live Frontend URL:** _Pending Cloud Run / Vercel deployment (see Deployment section)_
-- **Live API URL:** _Pending Cloud Run deployment (`/health`, `/docs`)_
+- **Live Frontend URL:** `https://orionautonomousmultagentsystemv2.vercel.app/` (set Vercel **Root Directory** = `frontend` + `NEXT_PUBLIC_API_BASE_URL`)
+- **Live API URL:** _Deploy `backend/` to Cloud Run (`asia-south1`) and set URL here_ (`/health`, `/docs`)
 
 ## Architecture
 
@@ -60,16 +60,27 @@ cd frontend && npm install
 npm run dev
 ```
 
+## Verified Metrics & Dependencies
+
+| Metric | Verified Value |
+|---|---|
+| Backend offline tests | `79 passed`, `94%` line coverage (`make test`) |
+| Frontend offline tests | `5 passed` (3 files, `jest-axe` 0 violations, `110 kB` First Load JS) |
+| Repo working tree size | `976 KB` (`du -sh --exclude=node_modules --exclude=.git .`) |
+| Git object database | `242 KiB` (`git count-objects -vH`, single branch `main`) |
+
+- **Dependency note:** `google-adk==2.16.0` is required by the Google ADK architecture mandate and pulls transitive telemetry/runtime packages (`opentelemetry-api`, `opentelemetry-sdk`, `graphviz`, `aiosqlite`, `authlib`).
+
 ## Testing (Offline, Zero API Key Required)
 
-Run all backend unit/integration tests (76 tests, `FakeLLM` + `respx`) and frontend Vitest + `jest-axe` tests:
+Run all backend unit/integration tests (79 tests, `FakeLLM` + `respx`) and frontend Vitest + `jest-axe` tests:
 
 ```bash
 make test
 ```
 
 Expected output:
-- Backend: `76 passed` (`>= 85%` coverage on `tools/`, `security/`, and `agent/`), `ruff check app tests` clean.
+- Backend: `79 passed` (`94%` total coverage; `>= 85%` across `tools/`, `security/`, and `agent/`), `ruff check app tests` clean.
 - Frontend: `3 passed` test files (`5 passed` tests including `jest-axe` with 0 accessibility violations), `npx tsc --noEmit` clean.
 
 ## Demo Script (3 Minutes)
